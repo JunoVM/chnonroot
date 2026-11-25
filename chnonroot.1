@@ -1,0 +1,253 @@
+.TH CHNONROOT 1 "2026" "chnonroot 0.1.0" "User Commands"
+.\" Copyright 2026, Dario Casalinuovo.
+.\" SPDX-License-Identifier: LGPL-2.1-or-later
+.SH NAME
+chnonroot \- run a command with NEWROOT as its root directory, without privileges
+.SH SYNOPSIS
+.B chnonroot
+.RI [ OPTION ] ...
+.I NEWROOT
+.RI [ COMMAND
+.RI [ ARG ] ...]
+.SH DESCRIPTION
+.B chnonroot
+runs COMMAND with NEWROOT as its root directory, like
+.BR chroot (1),
+but without root privileges. It never writes into NEWROOT, and its defaults are harder to
+escape than a chroot.
+.B --compat
+gives the plain chroot view when a script expects it.
+.PP
+The parent forks and writes the child's uid and gid maps. The child creates a user and a mount
+namespace (and the pid, net, ipc and uts namespaces asked for), mounts what is needed, switches
+root into NEWROOT with pivot_root, installs a seccomp filter and execs COMMAND. The parent only
+waits and reports COMMAND's status.
+.PP
+Inside the user namespace the process is uid 0 mapped to the caller. With a subuid range (see
+.BR subgid (5))
+and
+.BR newuidmap (1)
+COMMAND sees many uids. Without one only uid and gid 0 exist inside, chnonroot prints one
+warning, and chown, apt and dpkg don't work.
+.PP
+By default COMMAND gets its own pid namespace (it is pid 1), a fresh /proc, a private minimal
+/dev and no /sys. The network stays the host's unless
+.B --net
+is given. NEWROOT is never written, not even resolv.conf. With no COMMAND, "$SHELL" -i runs, or
+/bin/sh -i when SHELL is unset or empty.
+.SH OPTIONS
+.TP
+.B --compat
+Behave as
+.BR chroot (1):
+no own pid namespace, and the host's /proc, /sys and /dev bind-mounted below NEWROOT. The root
+switch, the closed file descriptors and the seccomp filter stay. The options below combine with
+it, so that "--compat --dev" gives the host's pids with a private /dev.
+.TP
+.B --dev
+A private minimal /dev, on by default: a small tmpfs with null, zero, full, random, urandom and
+tty bound from the host, a new devpts instance (ptmx links to pts/ptmx; the host's devpts is
+bound instead when the kernel refuses a new instance), a shm and the fd, stdin, stdout and
+stderr links. Skipped when NEWROOT has no dev directory.
+.TP
+.B --host-dev
+Bind the host's whole /dev instead (the
+.B --compat
+default).
+.TP
+.B --proc
+A fresh /proc, on by default; implies
+.BR --pid .
+.TP
+.B --host-proc
+Bind the host's /proc (the
+.B --compat
+default). It contradicts
+.B --pid
+and
+.BR --proc :
+the host's /proc shows host pids, so the combination exits 125. Without
+.B --compat
+it also stops the implied
+.BR --pid .
+.TP
+.B --host-sys
+Bind the host's /sys, which is not mounted by default.
+.TP
+.B --no-seccomp
+Do not install the syscall denylist, in either mode.
+.TP
+.B --no-32bit
+Deny the whole 32-bit system call ABI: a 32-bit program is killed with SIGSYS. Independent of
+.BR --no-seccomp :
+together they install a filter that only denies the 32-bit ABI. Use it when the root has no
+32-bit programs, since the 32-bit compatibility calls are extra kernel surface.
+.TP
+.BI --userspec= USER : GROUP
+Run COMMAND as USER and GROUP. Each side may be a number or a name and either may be absent
+("user", "user:group", ":group"). Names are resolved in NEWROOT's /etc/passwd and /etc/group,
+never in the host's own files. COMMAND then also runs with only the supplementary groups
+NEWROOT's /etc/group gives that user, plus its own gid; the groups of the calling process are
+never inherited. That needs a gid range, that is a full id map: a single-id map has setgroups
+disabled, so there the inherited groups stay.
+.TP
+.BI --groups= G1 , G2 , ...
+The supplementary groups of COMMAND, resolved in NEWROOT's /etc/group as with --userspec.
+Setting groups needs a gid range, that is a full id map; a single-id map has setgroups
+disabled and exits 125 here.
+.TP
+.B --skip-chdir
+Do not chdir("/") after the root switch, keep the current directory. Only valid when NEWROOT is
+/ \- with any other NEWROOT the current directory would lie outside the new root.
+.TP
+.BI --overlay[= UPPER ]
+Put an overlay over NEWROOT before the root switch: NEWROOT stays byte for byte untouched and the
+writes of COMMAND go into UPPER, or into a temporary upper directory that is removed when
+chnonroot exits. Give UPPER to keep the changes there; the overlay work directory next to it
+is removed either way. NEWROOT must not be /.
+.TP
+.B --pid
+Unshare the pid namespace (the default; only
+.B --compat
+keeps the host's) and mount a fresh /proc below NEWROOT instead of binding the host's
+(the kernel needs an owned pid namespace for that). COMMAND then is pid 1 of the new pid
+namespace, the init of it, and chnonroot waits for it from outside and reports its status; the
+namespace ends when COMMAND exits.
+.TP
+.B --net
+Unshare the net namespace: COMMAND starts with only a down loopback interface.
+.TP
+.B --ipc
+Unshare the ipc namespace.
+.TP
+.B --uts
+Unshare the uts namespace (host and domain name).
+.TP
+.B --isolate
+All four of
+.BR --pid ,
+.BR --net ,
+.BR --ipc
+and
+.BR --uts ,
+what "unshare --net --uts --ipc --pid --fork" gives, plus the root switch.
+.TP
+.BI --bind= SRC : DST
+Bind the host path SRC on DST, an absolute path below NEWROOT which must already exist;
+chnonroot does not create it. User binds run after the standard ones, so they win when both
+cover the same path.
+.TP
+.BI --bind-ro= SRC : DST
+Like --bind, but the bind is remounted read-only, so COMMAND cannot write through it.
+.TP
+.BR --help ", " --version
+Print the usage or the version on stdout and exit 0.
+.SH EXIT STATUS
+.TP
+.B 125
+chnonroot itself failed: a bad option, an unusable NEWROOT, a failed id map, mount or root switch, a refused seccomp filter, or contradicting options.
+.TP
+.B 126
+COMMAND was found but is not runnable.
+.TP
+.B 127
+COMMAND was not found.
+.TP
+.B other
+The exit status of COMMAND; a COMMAND killed by a signal reports 128 plus the signal number.
+.SH COMPARED WITH CHROOT
+Most people run chroot through sudo, so the command inside is real root: it can load modules,
+mount disks and write raw devices, and breaking out of a chroot as root takes a few lines of C.
+chnonroot runs as the caller, and root inside is root only in its own user namespace. A
+break-out gets the caller's rights and nothing more.
+.PP
+For building software, testing a root filesystem or running another distribution's tools,
+chnonroot is the better choice. Real root work on the host stays with chroot.
+.SS Same as chroot
+The GNU chroot command line (\-\-userspec, \-\-groups, \-\-skip-chdir, \-\-help, \-\-version), the
+default shell, exit codes 125, 126 and 127, and names looked up in NEWROOT's /etc/passwd and
+/etc/group. Long options can't be abbreviated.
+.SS Better than chroot
+.TP
+.B No sudo.
+Any user can run it.
+.TP
+.B A break-out stays small.
+Root inside is the caller on the host. Root-owned host files stay out of reach, setuid programs
+gain nothing over the host, and nothing can load a module or touch a disk.
+.TP
+.B Harder to escape.
+The root is switched with pivot_root and the old one is detached, so the classic escape (chroot
+into a subdirectory, then walk up with "..") finds nothing. File descriptors above 2 are closed
+at exec, so a directory the caller left open is no way out either.
+.TP
+.B Less kernel to attack.
+A seccomp filter refuses bpf, perf_event_open, userfaultfd, kexec, module loading, the key
+calls, the file-handle calls, io_uring, kcmp, pidfd_getfd, process_vm_readv and
+process_vm_writev, syslog, uselib, acct, swapon, swapoff and reboot with EPERM. 32-bit (i386)
+calls go through the same filter. x32 calls, arm32 calls on aarch64 and unknown ABIs kill the
+process with SIGSYS. unshare, clone and mount stay allowed, and there is no PR_SET_NO_NEW_PRIVS,
+so sudo still works inside.
+.TP
+.B No keystroke injection.
+TIOCSTI and TIOCLINUX fail with EPERM, so COMMAND can't type into the caller's terminal.
+.TP
+.B Its own processes and a clean /dev.
+COMMAND can't see, signal or trace the caller's other processes, and /dev holds only null,
+zero, full, random, urandom, tty, its own pts and shm.
+.TP
+.B Containers work inside.
+Because the root is switched with pivot_root, unshare \-U, rootless containers and a nested
+chnonroot can create user namespaces inside. A chrooted process can't.
+.SS Not possible
+.TP
+.B Device nodes.
+The kernel refuses mknod in a user namespace. Host devices can be bound in, never created.
+.TP
+.B Loop devices, partition mounts, kernel modules.
+These need real root.
+.TP
+.B Repairing the host.
+grub-install on a real disk and similar rescue work need chroot as root.
+.TP
+.B Changing a rootfs that real root owns.
+Files owned by other host users show as nobody. Such a tree can be read and run, but apt and
+dpkg fail on it. A rootfs built rootlessly into the caller's subuid range behaves normally.
+.TP
+.B File capabilities for the host.
+setcap inside writes capabilities tied to the user namespace. They mean nothing on the host.
+.TP
+.B An unreadable NEWROOT.
+chnonroot checks that the caller can read and search it, and exits 125 otherwise.
+.SS What it isn't
+It isn't a sandbox for untrusted code. Every path bound in is reachable, and with NEWROOT / so
+are all the caller's files. The network is the caller's unless
+.B --net
+is given. Root inside a user namespace still reaches more kernel code than a normal user, and
+there are no cgroup limits and no Landlock rules. Use juno for untrusted code.
+.SH USING IT AS A CHROOT DROP-IN
+.B chnonroot --compat
+gives chroot's view: host pids and the host's /proc, /sys and /dev. The hardening stays on.
+.B --no-seccomp
+turns the filter off for a program that needs a refused call. Everything under "Not possible"
+still applies.
+.PP
+debootstrap should run inside "chnonroot \-\-compat \-\-skip-chdir /" with a subuid range. That
+is untested. "mmdebstrap \-\-mode=unshare" is the proven way to build a root filesystem
+without root.
+.SH EXAMPLES
+.PP
+.nf
+chnonroot /srv/root /bin/sh                 # a shell rooted in /srv/root
+chnonroot --compat --userspec=daemon:daemon /srv/root ps aux
+chnonroot --overlay /srv/root dpkg -i pkg.deb    # NEWROOT stays as it was
+chnonroot --bind /etc/resolv.conf:/etc/resolv.conf --net /srv/root sh
+.fi
+.SH SEE ALSO
+.BR chroot (1),
+.BR unshare (1),
+.BR newuidmap (1),
+.BR mount (2),
+.BR user_namespaces (7)
+.SH AUTHOR
+Copyright 2026, Dario Casalinuovo. License: LGPL-2.1-or-later.
