@@ -85,7 +85,7 @@ root work on the host it can't help, and plain `chroot` stays the tool.
 It isn't a sandbox for untrusted code. Every path you bind in is reachable, and with NEWROOT
 `/` so are all your files. The network is yours unless you pass `--net`. Root inside a user
 namespace still reaches more kernel code than a normal user does (the filter cuts the worst
-of it), and there are no cgroup limits and no Landlock rules. For untrusted code use juno. `juno sh --chroot DIR` (planned) is the containerized chroot: limits, file rules, a network policy, and later the same command in a VM, but no `sudo` or `mount` inside. When a job needs those, use chnonroot.
+of it), and there are no cgroup limits and no Landlock rules. For untrusted code use juno. `juno sh --chroot DIR` is the containerized chroot: limits, file rules, a network policy, and later the same command in a VM, but no `sudo` or `mount` inside. When a job needs those, use chnonroot.
 
 ## Using it as a chroot drop-in
 
