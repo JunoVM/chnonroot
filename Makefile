@@ -5,7 +5,10 @@
 # The binary needs no privileges of its own: every run creates a user namespace.
 
 CC       ?= cc
-CFLAGS   := -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Werror
+CFLAGS   := -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Werror \
+            -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection \
+            -fcf-protection -fPIE
+LDFLAGS  += -pie -Wl,-z,relro,-z,now,-z,noexecstack
 PREFIX   ?= /usr/local
 DESTDIR  ?=
 
