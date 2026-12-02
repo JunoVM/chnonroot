@@ -171,3 +171,7 @@ namespaces work, and skips as one block where they don't. They cover:
 - the filter, including 32-bit programs and `--no-32bit`
 - `TIOCSTI`
 - nested user namespaces
+
+## Licence
+
+LGPL-2.1-or-later. See `LICENSE`.
