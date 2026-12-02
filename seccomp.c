@@ -2,11 +2,8 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 
 /*
- * The syscall denylist: a plain BPF program that answers EPERM for the calls that reach into
- * the kernel beyond what a rootless run needs, and for the TIOCSTI/TIOCLINUX ioctls. Everything
- * else is allowed, user namespaces and mount included, so nested containers keep working.
- * An ABI that is refused (unknown, x32, i386 under --no-32bit) kills the process with SIGSYS.
- * Another architecture than the one this was built for gets no filter, with one note.
+ * The syscall denylist: EPERM for the listed calls and the TIOCSTI/TIOCLINUX ioctls, everything
+ * else allowed so nested containers keep working. A refused ABI kills the process.
  */
 
 #include "chnonroot.h"
@@ -126,7 +123,7 @@ static const unsigned denied[] = {
 #define NDENIED (sizeof denied / sizeof denied[0])
 
 #ifdef __x86_64__
-/* the i386 numbers of the same calls, hard-coded: the 64-bit headers do not carry them */
+/* The i386 numbers of the same calls, the 64-bit headers do not carry them. */
 static const unsigned denied32[] = {
 	357, 336, 374, 283, 128, 350, 129, 288, 286, 287, 342, 341, 425, 426, 427, 349,
 	438, 347, 348, 103, 86, 51, 87, 115, 88,
@@ -148,14 +145,12 @@ static struct sock_filter insn(unsigned short code, unsigned jt, unsigned jf, un
 #define JEQ(k, t, f)	insn(BPF_JMP | BPF_JEQ | BPF_K, (t), (f), (k))
 #define RET(k)		insn(BPF_RET | BPF_K, 0, 0, (k))
 
-/*
- * One ABI's block: the denylist (when FILTER) with its ioctl check, ending in allow and deny.
- * X32 also kills on the x32 number range, which would dodge the numbers (x86_64 only).
- */
+/* One ABI's block: the denylist (when FILTER) with its ioctl check, ending in allow and deny.
+ * X32 also kills on the x32 number range, which would dodge the numbers. */
 static unsigned block(struct sock_filter *f, unsigned n, const unsigned *list, unsigned count,
 		      unsigned ioctl_nr, int filter, int x32)
 {
-	unsigned start = n, i, first, allow, deny, kill = 0, ioctl_at;
+	unsigned i, first, allow, deny, kill = 0, ioctl_at;
 
 	f[n++] = LD(offsetof(struct seccomp_data, nr));
 	first = n;
@@ -186,7 +181,6 @@ static unsigned block(struct sock_filter *f, unsigned n, const unsigned *list, u
 		f[ioctl_at + 2].jt = (unsigned char)(deny - (ioctl_at + 2) - 1);
 		f[ioctl_at + 3].jt = (unsigned char)(deny - (ioctl_at + 3) - 1);
 	}
-	(void)start;
 	return n;
 }
 
@@ -200,9 +194,9 @@ int chno_seccomp_apply(int filter, int allow32)
 #ifdef __x86_64__
 	with32 = allow32;
 #else
-	(void)allow32;	/* arm32 is not filtered: always denied */
+	(void)allow32;
 #endif
-	/* any other ABI than the ones below is refused: it would dodge the numbers */
+	/* Any other ABI would dodge the numbers, so it is killed. */
 	f[n++] = LD(offsetof(struct seccomp_data, arch));
 	j64 = n;
 	f[n++] = JEQ(CHNO_ARCH, 0, 0);

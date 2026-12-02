@@ -2,11 +2,10 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 
 /*
- * A static 32-bit x86 helper, built only where cc -m32 works. Calls go through int 0x80, the
- * i386 ABI itself.
- *   (no argument)  exit 0, like true
- *   bpf            bpf(2): exit 0 when it fails with EPERM
- *   getpid         getpid(2): exit 0 when it returns a pid
+ * A static 32-bit x86 helper calling through int 0x80.
+ *   (no argument)  exit 0
+ *   bpf            exit 0 when bpf(2) fails with EPERM
+ *   getpid         exit 0 when getpid(2) returns a pid
  */
 
 #include <string.h>

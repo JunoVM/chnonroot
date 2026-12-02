@@ -1,17 +1,8 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 
-/*
- * The worker half of chnonroot: everything the forked child does once the parent has written
- * its id maps - the remaining namespaces, the mounts (overlay, /proc /sys /dev, --bind), the
- * switch of root with pivot_root, the seccomp filter, --userspec and --groups, then the exec
- * of COMMAND. Nothing here writes into NEWROOT: /proc, /sys and /dev are mounted over,
- * resolv.conf and friends are left alone, and all mount work happens in this child's own
- * mount namespace.
- *
- * Every failure prints "chnonroot: ..." and _exits 125; the exit status of a successful exec
- * is COMMAND's own, reported by chnonroot.c from the child's exit code.
- */
+/* The worker half: namespaces, mounts, pivot_root, seccomp and identity, then exec. Nothing
+ * here writes into NEWROOT. */
 
 #include "chnonroot.h"
 
@@ -66,13 +57,8 @@ static char *overlay_opts(const char *root, const char *upper, const char *work)
 	return d;
 }
 
-/*
- * The read-only half of --bind-ro: flip the readonly bit of exactly this one mount.
- * mount_setattr() is the way current kernels expect it - it changes one attribute and leaves
- * every other flag alone, which an unprivileged caller is allowed to do. The classic
- * MS_REMOUNT|MS_BIND call, which replaces the whole flag set, stays as the fallback for
- * kernels older than 5.12 that do not have mount_setattr yet.
- */
+/* Flip the readonly bit of this one mount. mount_setattr() leaves the other flags alone, the
+ * MS_REMOUNT fallback for kernels before 5.12 replaces the whole flag set. */
 static int remount_ro(const char *path)
 {
 	struct mount_attr attr = { .attr_set = MOUNT_ATTR_RDONLY };
@@ -88,7 +74,7 @@ static int remount_ro(const char *path)
 	return mount(NULL, path, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL);
 }
 
-/* bind a --bind SRC on DST below the new root; ro makes that bind read-only */
+/* Bind SRC on DST below the new root, read-only when b->ro. */
 static void bind_user(const struct chno_bind *b, const char *root)
 {
 	struct stat s, t;
@@ -106,7 +92,7 @@ static void bind_user(const struct chno_bind *b, const char *root)
 		chno_fail("cannot make '%s' read-only: %s", target, strerror(errno));
 }
 
-/* a tmpfs on TARGET, or fail naming WHAT */
+/* A tmpfs on TARGET, or fail naming WHAT. */
 static void mount_tmpfs(const char *target, const char *opts, unsigned long fl, const char *what)
 {
 	if (mount("tmpfs", target, "tmpfs", fl, opts) < 0)
@@ -128,9 +114,9 @@ static void make_link(const char *target, const char *path)
 		chno_fail("cannot create '%s': %s", path, strerror(errno));
 }
 
-/* The private /dev: a small tmpfs with the six usual nodes bound from the host (mknod is not
- * allowed here, binding is), its own devpts and a shm. The old host bind is the fallback for
- * devpts on kernels that refuse a new instance in a user namespace. */
+/* The private /dev: a tmpfs with the usual nodes bound from the host (mknod is not allowed
+ * here), its own devpts and a shm. Kernels that refuse a new devpts in a user namespace get
+ * the host's bound instead. */
 static void private_dev(const char *dev)
 {
 	static const char *const nodes[] = { "null", "zero", "full", "random", "urandom", "tty" };
@@ -172,9 +158,8 @@ static void private_dev(const char *dev)
 	make_link("/proc/self/fd/2", chno_join(dev, "/stderr"));
 }
 
-/* /proc, /sys and /dev as the options chose: nothing, the host's (bind) or, for /proc and
- * /dev, a fresh one. A mount point NEWROOT does not have is simply skipped - NEWROOT is
- * never written to. */
+/* /proc, /sys and /dev as chosen: none, the host's or a fresh one. A mount point missing from
+ * NEWROOT is skipped. */
 static void standard_mounts(const struct chno_opts *o)
 {
 	static const char *const dsts[] = { "/proc", "/sys", "/dev" };
@@ -198,9 +183,8 @@ static void standard_mounts(const struct chno_opts *o)
 	}
 }
 
-/* Make NEWROOT the root: it becomes a mount of its own, then pivot_root(".", ".") stacks the
- * old root under it and a lazy unmount drops that. Unlike chroot(2) this leaves no way back
- * out through "..", and the kernel stops treating the process as chrooted. */
+/* pivot_root(".", ".") stacks the old root under NEWROOT and a lazy unmount drops it. Unlike
+ * chroot(2) this leaves no way back out through "..". */
 static void switch_root(const char *newroot)
 {
 	if (chdir(newroot) < 0)
@@ -213,7 +197,7 @@ static void switch_root(const char *newroot)
 		chno_fail("cannot enter the new root: %s", strerror(errno));
 }
 
-/* every fd above 2 closes at exec: marked now, so that our own diagnostics keep working */
+/* Mark every fd above 2 close-on-exec, so our own diagnostics keep working until then. */
 static void close_inherited(void)
 {
 	if (syscall(SYS_close_range, 3U, ~0U, CLOSE_RANGE_CLOEXEC) == 0)
@@ -239,7 +223,7 @@ static void close_inherited(void)
 		fcntl(fd, F_SETFD, FD_CLOEXEC);
 }
 
-/* --userspec and --groups: the supplementary groups must go first, while still uid 0 */
+/* The supplementary groups must go first, while still uid 0. */
 static void apply_identity(const struct chno_opts *o)
 {
 	if (o->ngroups > 0) {
@@ -264,13 +248,13 @@ void chno_child(struct chno_opts *o, int sync)
 	char tok = 0;
 	int i;
 
-	signal(SIGPIPE, SIG_DFL);	/* only the parent ignored it, for its map handshake */
+	signal(SIGPIPE, SIG_DFL);
 
 	if (unshare(CLONE_NEWUSER) < 0)
 		chno_fail("cannot create a user namespace: %s", strerror(errno));
-	if (write(sync, &tok, 1) != 1)	/* the parent is gone; it prints its own error */
+	if (write(sync, &tok, 1) != 1)
 		_exit(CHNO_SELF);
-	if (read(sync, &tok, 1) != 1)	/* ... same when it could not write the id maps */
+	if (read(sync, &tok, 1) != 1)
 		_exit(CHNO_SELF);
 
 	if (unshare(CLONE_NEWNS) < 0)
@@ -284,7 +268,7 @@ void chno_child(struct chno_opts *o, int sync)
 		chno_fail("cannot create an ipc namespace: %s", strerror(errno));
 	if (o->ns & CHNO_NS_UTS && unshare(CLONE_NEWUTS) < 0)
 		chno_fail("cannot create a uts namespace: %s", strerror(errno));
-	if (o->ns & CHNO_NS_PID) {	/* what unshare --pid --fork gives */
+	if (o->ns & CHNO_NS_PID) {
 		pid_t w;
 
 		if (unshare(CLONE_NEWPID) < 0)
@@ -292,7 +276,7 @@ void chno_child(struct chno_opts *o, int sync)
 		w = fork();
 		if (w < 0)
 			chno_fail("fork: %s", strerror(errno));
-		if (w > 0) {	/* unshare(2) leaves the caller outside: wait for pid 1 */
+		if (w > 0) {	/* the caller stays outside the new namespace */
 			int st = CHNO_SELF << 8;
 
 			chno_block_tty();
@@ -300,12 +284,10 @@ void chno_child(struct chno_opts *o, int sync)
 				;
 			_exit(WIFSIGNALED(st) ? 128 + WTERMSIG(st) : WEXITSTATUS(st));
 		}
-		/* here the first child, pid 1 of the new pid namespace: it does the rest,
-		 * so COMMAND is init of that namespace - exactly what unshare --pid --fork
-		 * runs, and when it exits the namespace goes with it. */
+		/* The child is pid 1 of the namespace and goes on to exec COMMAND. */
 	}
 
-	if (o->upper) {		/* --overlay: NEWROOT stays untouched, writes land in upper */
+	if (o->upper) {
 		char *data = overlay_opts(o->newroot, o->upper, o->work);
 
 		if (mount("overlay", o->newroot, "overlay", 0, data) < 0)
@@ -323,7 +305,7 @@ void chno_child(struct chno_opts *o, int sync)
 	else if (!o->skip_chdir && chdir("/") < 0)
 		chno_fail("cannot enter the new root: %s", strerror(errno));
 
-	/* before apply_identity: installing a filter needs the capability uid 0 still has */
+	/* Before apply_identity: installing a filter needs the capability uid 0 still has. */
 	if ((o->seccomp || o->no32) && chno_seccomp_apply(o->seccomp, !o->no32) < 0)
 		chno_fail("cannot install the seccomp filter: %s (--no-seccomp runs without it)",
 			  strerror(errno));

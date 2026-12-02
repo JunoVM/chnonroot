@@ -5,14 +5,12 @@
 
 #include <stddef.h>
 
-/* 1 when newuidmap/newgidmap and a subuid/subgid range for the caller exist; why says what was
- * found or what is missing. */
+/* 1 when newuidmap/newgidmap and a subuid/subgid range exist; why says what was found or missing. */
 int chno_idmap_full_available(char *why, size_t len);
-/* Writes the uid/gid maps of pid's user namespace for an unprivileged caller: full maps 0 to the
- * caller and 1.. to the subuid/subgid range through newuidmap/newgidmap, otherwise only the
- * caller as 0. err (err_len bytes) receives the reason on failure. Returns 0 or -errno. */
+/* Write pid's uid/gid maps: with full, 0 is the caller and 1.. the subid range, else only the
+ * caller as 0. err receives the reason on failure. Returns 0 or -errno. */
 int chno_idmap_write(int pid, int full, char *err, size_t err_len);
-/* Removes a tree that may hold files owned by the caller's subuids. Returns 0 or -errno. */
+/* Remove a tree that may hold files owned by the caller's subuids. Returns 0 or -errno. */
 int chno_rmtree(const char *path);
 
 #endif

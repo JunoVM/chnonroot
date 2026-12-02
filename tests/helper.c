@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 
 /*
- * A static helper the tests run inside the sandbox: each sub-command probes one thing and
- * exits 0 when the sandbox held, 1 when it did not (a line on stdout says what it saw).
+ * Run inside the sandbox by the tests: each sub-command exits 0 when the sandbox held, 1 when
+ * not.
  *   dotdot MARKER   chroot out of a subdirectory with "..", then look for the host's MARKER
  *   fchdir FD       fchdir() into an fd inherited from the host: must fail with EBADF
  *   tiocsti         ioctl(0, TIOCSTI) on the controlling terminal: must fail with EPERM

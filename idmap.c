@@ -2,7 +2,6 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 /* Derived from juno src/ns/idmap.c; keep fixes in sync. */
 #include "idmap.h"
-#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -16,7 +15,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-/* uid/gid maps are written as "inner outer count" lines */
 #define NEWIDMAP_ARGS 5
 #define NUM_BUF 32
 #define MAX_REMOVE_DEPTH_START 64
@@ -65,7 +63,7 @@ static int find_tool(const char *name, char *out, size_t len)
 	char *save = NULL;
 	int found = -1;
 
-	/* trusted fixed directories first; $PATH only as a fallback */
+	/* Fixed directories first, $PATH only as a fallback. */
 	for (size_t i = 0; i < sizeof fixed / sizeof fixed[0] && found < 0; i++) {
 		snprintf(out, len, "%s/%s", fixed[i], name);
 		if (access(out, X_OK) == 0)
@@ -89,7 +87,7 @@ static const char *subid_file(int want_gid)
 	return want_gid ? "/etc/subgid" : "/etc/subuid";
 }
 
-/* first "user:start:count" or "uid:start:count" line of /etc/subuid or /etc/subgid */
+/* The caller's first "user:start:count" or "uid:start:count" line of FILE. */
 static int read_subid_range(const char *file, unsigned long *start, unsigned long *count)
 {
 	char line[256], uid_text[24], pw_buf[1024];
@@ -143,7 +141,7 @@ int chno_idmap_full_available(char *why, size_t len)
 	return 1;
 }
 
-/* Map inner 0 to the caller and inner 1.. to [start, start+count), through the setuid helper. */
+/* Map inner 0 to the caller and inner 1.. to [start, start+count) through the setuid helper. */
 static int run_idmap_tool(const char *tool, pid_t pid, unsigned long caller_id, unsigned long start,
 	unsigned long count, char *err, size_t err_len)
 {
@@ -185,7 +183,7 @@ static int run_idmap_tool(const char *tool, pid_t pid, unsigned long caller_id, 
 	return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -EPERM;
 }
 
-/* cell 0 -> the caller, cell 1.. -> the caller's subuid/subgid range */
+/* Inner 0 is the caller, inner 1.. the caller's subuid/subgid range. */
 int write_idmap_full(pid_t pid, char *err, size_t err_len)
 {
 	unsigned long uid_start, uid_count, gid_start, gid_count;
@@ -202,8 +200,6 @@ int write_idmap_full(pid_t pid, char *err, size_t err_len)
 	return run_idmap_tool("newgidmap", pid, getgid(), gid_start, gid_count, err, err_len);
 }
 
-/* Public: write pid's maps for an unprivileged caller outside the library. full goes through the
- * helpers above (newuidmap/newgidmap), single maps only the caller as 0, no helper. */
 int chno_idmap_write(int pid, int full, char *err, size_t err_len)
 {
 	int rc;
@@ -217,8 +213,7 @@ int chno_idmap_write(int pid, int full, char *err, size_t err_len)
 	return rc;
 }
 
-/* Remove a tree that holds files owned by our subuids: plain unlink first, then
- * from inside a user namespace that maps them. */
+/* Plain removal first, then from inside a user namespace that maps our subuids. */
 int chno_rmtree(const char *path)
 {
 	struct stat st;
@@ -260,15 +255,13 @@ int chno_rmtree(const char *path)
 	close(down[1]);
 
 	waitpid(child, &wait_status, 0);
-	if (rc) {
+	if (rc)
 		return rc;
-	}
 	return WIFEXITED(wait_status) && WEXITSTATUS(wait_status) == 0 ? 0 : -EACCES;
 }
 
-
-/* Remove the non-directory entries of dir_fd (a symlink is unlinked, never followed); returns
- * the first subdirectory name found or NULL when only files were left. */
+/* Unlink the non-directory entries of dir_fd, symlinks included. Returns the first
+ * subdirectory name or NULL when only files were left. */
 static char *remove_files_find_subdir(int dir_fd, int *err)
 {
 	DIR *dir;
@@ -301,8 +294,8 @@ static char *remove_files_find_subdir(int dir_fd, int *err)
 	return subdir;
 }
 
-/* Iterative, fd-relative removal in a child of its own: no recursion and no path buffers, so a
- * payload cannot make the depth of its tree crash us, and no name is resolved through a symlink. */
+/* Iterative and fd-relative: no recursion, so a deep tree cannot crash us, and no name is
+ * resolved through a symlink. */
 static int remove_tree_iteratively(const char *path)
 {
 	struct stat st;
@@ -379,8 +372,7 @@ static int remove_tree_iteratively(const char *path)
 	return rmdir(path) < 0 ? -errno : 0;
 }
 
-
-/* the removal runs in a child of its own */
+/* The removal runs in a child of its own. */
 static int rm_tree(const char *path)
 {
 	struct stat st;

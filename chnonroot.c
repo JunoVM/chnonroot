@@ -1,12 +1,7 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 
-/*
- * chnonroot: a rootless, hardened alternative to chroot(8), with --compat as the drop-in
- * mode. Parent half: command line,
- * validation of NEWROOT, --userspec/--groups resolution in it, the overlay directories, the
- * id-map handshake and COMMAND's exit status. The sandbox itself is setup.c's chno_child().
- */
+/* chnonroot: a rootless chroot(8). This is the parent half; the sandbox is chno_child(). */
 
 #include "chnonroot.h"
 #include "idmap.h"
@@ -26,7 +21,7 @@
 #define CHNONROOT_VERSION "0.1.0"
 #define MAX_LIST 64	/* --bind and --groups options */
 
-/* --overlay directories this process created; every exit path removes them again */
+/* --overlay directories created here, removed on every exit path. */
 static char *tmp_dirs[4];
 static int   ntmp_dirs;
 
@@ -132,7 +127,7 @@ static void version(void)
 	       "SPDX-License-Identifier: LGPL-2.1-or-later\n", CHNONROOT_VERSION);
 }
 
-/* "--name" alone or as "--name=..." */
+/* "--name" alone or as "--name=...". */
 static int opt_is(const char *a, const char *name)
 {
 	size_t n = strlen(name);
@@ -140,7 +135,7 @@ static int opt_is(const char *a, const char *name)
 	return !strncmp(a, name, n) && (a[n] == 0 || a[n] == '=');
 }
 
-/* the value of a value-taking option: after "=", or the next argument */
+/* The value of an option: after "=", or the next argument. */
 static const char *opt_value(const char *a, const char *name, int argc, char **argv, int *i)
 {
 	const char *eq = strchr(a, '=');
@@ -153,7 +148,7 @@ static const char *opt_value(const char *a, const char *name, int argc, char **a
 	return argv[++*i];
 }
 
-/* the id of NAME in ROOT/FILE, whose lines are "name:whatever:id:..."; -1 when absent */
+/* The id of NAME in ROOT/FILE, whose lines are "name:x:id:..."; -1 when absent. */
 static long id_in(const char *root, const char *file, const char *name)
 {
 	char *path = chno_join(root, file);
@@ -176,7 +171,7 @@ static long id_in(const char *root, const char *file, const char *name)
 		if (!c2)
 			continue;
 		id = strtol(c2 + 1, &end, 10);
-		if (end == c2 + 1)	/* malformed field: never let it read as uid 0 */
+		if (end == c2 + 1)	/* malformed: must not read as uid 0 */
 			id = -1;
 		break;
 	}
@@ -184,7 +179,7 @@ static long id_in(const char *root, const char *file, const char *name)
 	return id;
 }
 
-/* a plain number is taken as-is, anything else is looked up in NEWROOT's file */
+/* A number is taken as-is, anything else is looked up in NEWROOT's file. */
 static long resolve(const char *root, const char *file, const char *name, const char *what)
 {
 	char *end;
@@ -192,7 +187,7 @@ static long resolve(const char *root, const char *file, const char *name, const 
 
 	if (!name[0])
 		chno_die("empty %s", what);
-	if (name[0] && !*end) {
+	if (!*end) {
 		if (id < 0 || id > INT_MAX)
 			chno_die("%s '%s' is not a valid id", what, name);
 		return id;
@@ -206,8 +201,7 @@ static long resolve(const char *root, const char *file, const char *name, const 
 	return id;
 }
 
-/* NEWROOT's passwd record for WHO - a name or a number: its name and primary gid go into the
- * caller's buffers, -1 when there is no such record. */
+/* NEWROOT's passwd record for WHO (name or number): fills name and gid, -1 when absent. */
 static int passwd_rec(const char *root, const char *who, char *name, size_t namelen, long *gid)
 {
 	char *path = chno_join(root, "/etc/passwd");
@@ -248,9 +242,7 @@ static int passwd_rec(const char *root, const char *who, char *name, size_t name
 	return rc;
 }
 
-/* The supplementary groups NEWROOT's /etc/group gives NAME: every group whose member list
- * mentions NAME, plus the own gid - so that a --userspec run carries the groups the sandbox
- * says it has and never the ones inherited from the host process chnonroot forked. */
+/* The groups NEWROOT's /etc/group gives NAME, plus gid, so --userspec never keeps the host's. */
 static int *groups_of(const char *root, const char *name, long gid, int *n)
 {
 	char *path = chno_join(root, "/etc/group");
@@ -261,7 +253,7 @@ static int *groups_of(const char *root, const char *name, long gid, int *n)
 	*n = 0;
 	if (!g)
 		chno_die("out of memory");
-	g[cnt++] = (int)gid;	/* the user's own gid is always one of its groups */
+	g[cnt++] = (int)gid;
 	if (!fp) {
 		*n = cnt;
 		return g;	/* no group file: own gid only */
@@ -303,7 +295,7 @@ static int *groups_of(const char *root, const char *name, long gid, int *n)
 	return g;
 }
 
-/* USER, GROUP or both ("user", "user:group", ":group"), an absent side stays unchanged */
+/* "user", "user:group" or ":group"; an absent side stays unchanged. */
 static void parse_userspec(const char *root, const char *spec, struct chno_opts *o)
 {
 	char *copy = strdup(spec), *colon;
@@ -323,7 +315,7 @@ static void parse_userspec(const char *root, const char *spec, struct chno_opts 
 		o->gid = (int)resolve(root, "/etc/group", colon + 1, "group");
 }
 
-/* --groups: G1,G2,... from NEWROOT's /etc/group, numbers as they are */
+/* --groups: G1,G2,... looked up in NEWROOT's /etc/group, numbers as they are. */
 static void parse_groups(const char *root, const char *list, struct chno_opts *o)
 {
 	char *copy = strdup(list), *save = NULL, *tok;
@@ -348,7 +340,7 @@ static void parse_groups(const char *root, const char *list, struct chno_opts *o
 	o->groups = g;
 }
 
-/* true when the path contains a ".." component */
+/* True when the path has a ".." component. */
 static int has_dotdot(const char *dst)
 {
 	const char *p = dst;
@@ -361,7 +353,7 @@ static int has_dotdot(const char *dst)
 	return 0;
 }
 
-/* SRC:DST, the target is an absolute path below NEWROOT; the source is resolved later */
+/* SRC:DST, the target an absolute path below NEWROOT. The source is resolved later. */
 static void add_bind(struct chno_opts *o, const char *val, int ro)
 {
 	const char *colon = strchr(val, ':');
@@ -386,7 +378,7 @@ static void add_bind(struct chno_opts *o, const char *val, int ro)
 		chno_die("out of memory");
 }
 
-/* mkdir -p; the returned copy is the caller's to keep */
+/* mkdir -p; the returned copy is the caller's. */
 static char *mkdir_p(const char *path)
 {
 	char *copy = strdup(path);
@@ -419,8 +411,7 @@ static char *mk_tmpdir(const char *tmpl)
 	return d;
 }
 
-/* --overlay without UPPER: upper and work below a temporary dir; with UPPER: the upper is the
- * given directory and only the work dir next to it is temporary. */
+/* Without UPPER both dirs are temporary; with UPPER only the work dir next to it is. */
 static void setup_overlay(const char *upper, struct chno_opts *o)
 {
 	const char *tmpdir = getenv("TMPDIR");
@@ -461,7 +452,7 @@ static void setup_overlay(const char *upper, struct chno_opts *o)
 	}
 }
 
-/* the status the child reports: its own exit code, or 128 + signal */
+/* The child's exit code, or 128 + signal. */
 static int child_status(pid_t pid)
 {
 	int st = CHNO_SELF << 8;
@@ -492,7 +483,7 @@ int main(int argc, char **argv)
 		char *a = argv[i];
 
 		if (a[0] != '-' || a[1] == 0)
-			break;			/* NEWROOT, then COMMAND */
+			break;
 		if (!strcmp(a, "--")) {
 			i++;
 			break;
@@ -589,7 +580,7 @@ int main(int argc, char **argv)
 	}
 	argi = i;
 
-	/* the mode: secure defaults, or --compat for chroot's own view; explicit options win */
+	/* Secure defaults, or the chroot(8) view under --compat. Explicit options win. */
 	if (dev && host_dev)
 		chno_die("--dev contradicts --host-dev");
 	if (host_proc && (want_pid || proc))
@@ -605,7 +596,6 @@ int main(int argc, char **argv)
 	o.seccomp = !no_seccomp;
 	o.no32 = no_32bit;
 
-	/* operands */
 	if (argi >= argc)
 		chno_die("missing NEWROOT operand\nTry 'chnonroot --help' for more information.");
 	o.newroot = argv[argi++];
@@ -622,7 +612,7 @@ int main(int argc, char **argv)
 		o.argv = default_argv;
 	}
 
-	/* validation, all before the first fork so that a plain mistake exits 125 at once */
+	/* Validate before the first fork so a plain mistake exits 125 at once. */
 	{
 		struct stat st;
 
@@ -656,16 +646,15 @@ int main(int argc, char **argv)
 	if (overlay)
 		setup_overlay(upper, &o);
 
-	/* full id maps need a subuid range; without one a single-id map and one warning */
+	/* Without a subuid range fall back to a single-id map and warn once. */
 	o.full_idmap = chno_idmap_full_available(why, sizeof why);
 	if (!o.full_idmap)
 		fprintf(stderr,
 			"chnonroot: warning: %s; falling back to a single-id map: only uid and gid"
 			" 0 exist inside, so chown, apt and dpkg will not work\n", why);
 
-	/* --userspec without --groups: the supplementary groups come from NEWROOT's /etc/group
-	 * for that user and never from the host process chnonroot forked. Needs the gid range
-	 * of a full map - a single-id map has setgroups disabled and keeps the inherited ones. */
+	/* --userspec without --groups takes the groups from NEWROOT. Only a full map can set them,
+	 * a single-id map has setgroups disabled. */
 	if (userspec && !grouplist && o.full_idmap) {
 		char who[16], name[64] = "";
 		long pgid = -1, own;
@@ -689,7 +678,7 @@ int main(int argc, char **argv)
 	close(sv[1]);
 	chno_block_tty();
 
-	if (read(sv[0], &tok, 1) != 1) {	/* the child gave up, its message is on stderr */
+	if (read(sv[0], &tok, 1) != 1) {
 		close(sv[0]);
 		return child_status(pid);
 	}
@@ -704,7 +693,7 @@ int main(int argc, char **argv)
 			return CHNO_SELF;
 		}
 	}
-	if (write(sv[0], &tok, 1) != 1) {	/* only when the child vanished meanwhile */
+	if (write(sv[0], &tok, 1) != 1) {
 		close(sv[0]);
 		return child_status(pid);
 	}
