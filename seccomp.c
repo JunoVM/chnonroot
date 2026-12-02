@@ -22,6 +22,34 @@
 #define CHNO_ARCH AUDIT_ARCH_X86_64
 #elif defined(__aarch64__)
 #define CHNO_ARCH AUDIT_ARCH_AARCH64
+#elif defined(__i386__)
+#define CHNO_ARCH AUDIT_ARCH_I386
+#elif defined(__arm__) && defined(__ARMEB__)
+#define CHNO_ARCH AUDIT_ARCH_ARMEB
+#elif defined(__arm__)
+#define CHNO_ARCH AUDIT_ARCH_ARM
+#elif defined(__riscv) && __riscv_xlen == 64
+#define CHNO_ARCH AUDIT_ARCH_RISCV64
+#elif defined(__powerpc64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define CHNO_ARCH AUDIT_ARCH_PPC64LE
+#elif defined(__powerpc64__)
+#define CHNO_ARCH AUDIT_ARCH_PPC64
+#elif defined(__s390x__)
+#define CHNO_ARCH AUDIT_ARCH_S390X
+#elif defined(__loongarch64)
+#define CHNO_ARCH AUDIT_ARCH_LOONGARCH64
+#elif defined(__mips__) && _MIPS_SIM == _ABI64 && defined(__MIPSEL__)
+#define CHNO_ARCH AUDIT_ARCH_MIPSEL64
+#elif defined(__mips__) && _MIPS_SIM == _ABI64
+#define CHNO_ARCH AUDIT_ARCH_MIPS64
+#elif defined(__mips__) && _MIPS_SIM == _ABIN32 && defined(__MIPSEL__)
+#define CHNO_ARCH AUDIT_ARCH_MIPSEL64N32
+#elif defined(__mips__) && _MIPS_SIM == _ABIN32
+#define CHNO_ARCH AUDIT_ARCH_MIPS64N32
+#elif defined(__mips__) && defined(__MIPSEL__)
+#define CHNO_ARCH AUDIT_ARCH_MIPSEL
+#elif defined(__mips__)
+#define CHNO_ARCH AUDIT_ARCH_MIPS
 #endif
 
 #ifndef TIOCSTI

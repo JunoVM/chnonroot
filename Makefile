@@ -5,9 +5,11 @@
 # The binary needs no privileges of its own: every run creates a user namespace.
 
 CC       ?= cc
+# x86 only: GCC refuses it for other targets
+CF_PROT := $(shell $(CC) -fcf-protection -Werror -c -x c /dev/null -o /dev/null >/dev/null 2>&1 && echo -fcf-protection)
 CFLAGS   := -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Werror \
             -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection \
-            -fcf-protection -fPIE
+            $(CF_PROT) -fPIE
 LDFLAGS  += -pie -Wl,-z,relro,-z,now,-z,noexecstack
 PREFIX   ?= /usr/local
 DESTDIR  ?=
