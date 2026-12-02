@@ -85,7 +85,29 @@ root work on the host it can't help, and plain `chroot` stays the tool.
 It isn't a sandbox for untrusted code. Every path you bind in is reachable, and with NEWROOT
 `/` so are all your files. The network is yours unless you pass `--net`. Root inside a user
 namespace still reaches more kernel code than a normal user does (the filter cuts the worst
-of it), and there are no cgroup limits and no Landlock rules. For untrusted code use juno. `juno sh --chroot DIR` is the containerized chroot: limits, file rules, a network policy, and later the same command in a VM, but no `sudo` or `mount` inside. When a job needs those, use chnonroot.
+of it), and there are no cgroup limits and no Landlock rules. For untrusted code use
+[juno](https://github.com/JunoVM/JunoVM).
+
+## chnonroot or `juno sh --chroot`?
+
+juno has a chroot mode of its own. `juno sh --chroot DIR` runs a shell with DIR as the whole
+world, as your own user, inside a full juno cell:
+
+```sh
+juno sh --chroot ./rootfs
+juno sh --chroot ./rootfs --as-root apt-get install -y build-essential
+juno sh --chroot ./rootfs --overlay make release   # DIR is left untouched
+```
+
+The two overlap, and the choice comes down to what the job needs inside:
+
+- **Use chnonroot** when the job needs `sudo`, `mount` or the rest of a normal root
+  inside the rootfs, when it should behave like a chroot (`--compat`), or when you just want
+  one small binary with no other dependency.
+- **Use `juno sh --chroot`** when you want guarantees around the job: memory, pid and time
+  limits, Landlock file rules, no network or a network allow-list, a policy file, and later
+  the same command in a VM (`--backend qemu`). In exchange there is no `sudo` and no `mount`
+  inside, and `--as-root` keeps only the few capabilities `apt` and `dpkg` need.
 
 ## Using it as a chroot drop-in
 
@@ -118,8 +140,11 @@ written. chnonroot copies nothing in, not even `resolv.conf`.
 ```sh
 make                  # builds build/chnonroot, needs only libc
 make test
-make install PREFIX=/usr/local
+make install PREFIX=/usr/local   # build/chnonroot and the chnonroot.1 man page
 ```
+
+For a per-user install use `make install PREFIX=$HOME/.local`. `make uninstall` takes it out
+again, and `DESTDIR=` works for packaging.
 
 ## Usage
 
@@ -171,6 +196,15 @@ namespaces work, and skips as one block where they don't. They cover:
 - the filter, including 32-bit programs and `--no-32bit`
 - `TIOCSTI`
 - nested user namespaces
+
+## Related projects
+
+- [juno](https://github.com/JunoVM/JunoVM): rootless sandboxes (cells) with limits, policies,
+  snapshots and a VM backend; `juno sh --chroot` is its chroot mode.
+- [junocode](https://github.com/JunoVM/junocode): an AI coding agent that works inside juno cells.
+- [junoworks](https://github.com/JunoVM/junoworks): a local web app for workflows of juno cells
+  and junocode agents.
+- [xdlinker](https://github.com/JunoVM/xdlinker): build-time code-layout shuffling.
 
 ## Licence
 
